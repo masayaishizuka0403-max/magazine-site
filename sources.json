@@ -1,8 +1,8 @@
 {
   "週刊プレイボーイ": {
-    "url": "https://www.grajapa.shueisha.co.jp/weeklyplayboy",
-    "label": "週プレ グラジャパ！（集英社公式）",
-    "adapter": "wpb"
+    "url": "https://wpb.shueisha.co.jp/magazine/",
+    "label": "週プレNEWS（集英社公式）",
+    "adapter": "shueisha-wpb"
   },
   "週刊ヤングジャンプ": {
     "url": "https://youngjump.jp/magazine/",
@@ -28,17 +28,14 @@
     "adapter": "websunday"
   },
   "週刊少年チャンピオン": {
-    "url": "https://www.akitashoten.co.jp/w-champion/",
-    "label": "秋田書店公式",
-    "imageHint": "/magazine/",
-    "requireHint": true,
-    "verifiedLatest": true
+    "url": "https://catalog.akitashoten.co.jp/magazines",
+    "label": "秋田書店公式・雑誌一覧",
+    "adapter": "akita-catalogue"
   },
   "FLASH": {
     "url": "https://smart-flash.jp/flash-guidance/",
     "label": "Smart FLASH（光文社公式）",
-    "imageHint": "2026|jpg",
-    "requireHint": true
+    "adapter": "smart-flash"
   },
   "FRIDAY": {
     "url": "https://friday.gold/magazine/latest",
@@ -95,39 +92,29 @@
     "requireHint": true
   },
   "月刊少年チャンピオン": {
-    "url": "https://www.akitashoten.co.jp/m-champion/",
-    "label": "秋田書店公式",
-    "imageHint": "/magazine/",
-    "requireHint": true,
-    "verifiedLatest": true
+    "url": "https://catalog.akitashoten.co.jp/magazines",
+    "label": "秋田書店公式・雑誌一覧",
+    "adapter": "akita-catalogue"
   },
   "別冊少年チャンピオン": {
-    "url": "https://www.akitashoten.co.jp/b-champion/",
-    "label": "秋田書店公式",
-    "imageHint": "/magazine/",
-    "requireHint": true,
-    "verifiedLatest": true
+    "url": "https://catalog.akitashoten.co.jp/magazines",
+    "label": "秋田書店公式・雑誌一覧",
+    "adapter": "akita-catalogue"
   },
   "ヤングチャンピオン": {
-    "url": "https://www.akitashoten.co.jp/youngchampion/",
-    "label": "秋田書店公式",
-    "imageHint": "/magazine/",
-    "requireHint": true,
-    "verifiedLatest": true
+    "url": "https://catalog.akitashoten.co.jp/magazines",
+    "label": "秋田書店公式・雑誌一覧",
+    "adapter": "akita-catalogue"
   },
   "ヤングチャンピオン烈": {
-    "url": "https://www.akitashoten.co.jp/yc-retsu/",
-    "label": "秋田書店公式",
-    "imageHint": "/magazine/",
-    "requireHint": true,
-    "verifiedLatest": true
+    "url": "https://catalog.akitashoten.co.jp/magazines",
+    "label": "秋田書店公式・雑誌一覧",
+    "adapter": "akita-catalogue"
   },
   "別冊ヤングチャンピオン": {
-    "url": "https://www.akitashoten.co.jp/bessatsu-yc/",
-    "label": "秋田書店公式",
-    "imageHint": "/magazine/",
-    "requireHint": true,
-    "verifiedLatest": true
+    "url": "https://catalog.akitashoten.co.jp/magazines",
+    "label": "秋田書店公式・雑誌一覧",
+    "adapter": "akita-catalogue"
   },
   "ヤングドラゴンエイジ": {
     "url": "https://dragonage-comic.com/dragon/new-magazine.html",
@@ -164,11 +151,9 @@
     "verifiedLatest": true
   },
   "グラビアチャンピオン": {
-    "url": "https://www.akitashoten.co.jp/g-champion",
-    "label": "秋田書店公式",
-    "imageHint": "/magazine/",
-    "requireHint": true,
-    "verifiedLatest": true
+    "url": "https://catalog.akitashoten.co.jp/magazines",
+    "label": "秋田書店公式・雑誌一覧",
+    "adapter": "akita-catalogue"
   },
   "FLASHスペシャル": {
     "url": "https://smart-flash.jp/flashsp-guidance/",
@@ -232,8 +217,14 @@
     "adapter": "kodansha-friday-gold"
   },
   "PARADE": {
-    "url": "https://prtimes.jp/main/html/rd/p/000003893.000013640.html",
-    "label": "小学館公式発表",
-    "adapter": "publisher-press"
+    "url": "https://www.shogakukan.co.jp/search/site/PARADE",
+    "label": "小学館公式",
+    "adapter": "shogakukan-parade",
+    "verifiedIssueCovers": {
+      "/books/09103245": {
+        "date": "2026-12-02",
+        "image": "https://prcdn.freetls.fastly.net/release_image/13640/3998/13640-3998-05187e506b36e2cfce4f0e72abef9499-1909x2700.jpg?width=1950&height=1350&quality=85%2C65&format=jpeg&auto=webp&fit=bounds&bg-color=fff"
+      }
+    }
   }
 }
