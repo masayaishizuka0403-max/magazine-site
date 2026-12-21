@@ -2,6 +2,7 @@
 // Covers are extracted only from configured official magazine/publisher pages.
 const fs=require('node:fs'),path=require('node:path');
 const releaseDate=require('../release-date.js');
+const {coverQuality,QUALITY_VERSION}=require('../cover-quality.js');
 const ROOT=process.cwd(),TTL=60*60*1000;
 const cache=new Map(),pending=new Map();
 const manual=()=>{try{return JSON.parse(fs.readFileSync(path.join(ROOT,'covers.json'),'utf8'))}catch{return {}}};
@@ -9,6 +10,7 @@ const sources=()=>{try{return JSON.parse(fs.readFileSync(path.join(ROOT,'sources
 const agent={'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36','Accept-Language':'ja-JP,ja;q=0.9,en;q=0.7'};
 const decode=s=>String(s||'').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#(?:39|x27);/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&#(\d+);/g,(_,n)=>String.fromCodePoint(Number(n))).replace(/&#x([\da-f]+);/gi,(_,n)=>String.fromCodePoint(parseInt(n,16))).replace(/\\\//g,'/').trim();
 const strip=s=>decode(s).replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim();
+const tokyoToday=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const norm=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[\s.・\-ー　]/g,'');
 function safeOfficial(u,base){if(!String(u||'').trim())return null;try{const x=new URL(decode(u),base);return x.protocol==='https:'?x.href:null}catch{return null}}
 function parseAttrs(tag){const a={};for(const m of tag.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g))a[m[1].toLowerCase()]=decode(m[2]??m[3]??m[4]);return a}
@@ -35,6 +37,91 @@ function extract(html,source,name){
 }
 async function get(url){const r=await fetch(url,{headers:agent,signal:AbortSignal.timeout(15000),redirect:'follow'});if(!r.ok)throw Error('HTTP '+r.status);const ct=r.headers.get('content-type')||'';if(!/html|xhtml/i.test(ct))throw Error('公式ページがHTMLを返しませんでした');const bytes=Buffer.from(await r.arrayBuffer());const prefix=bytes.subarray(0,4096).toString('latin1');const charset=(ct.match(/charset\s*=\s*["']?([^;"'\s]+)/i)||prefix.match(/<meta\b[^>]*charset\s*=\s*["']?([^\s"'/>]+)/i)||[])[1]||'utf-8';let html;try{html=new TextDecoder(charset).decode(bytes)}catch{html=new TextDecoder('utf-8').decode(bytes)}if(/<title>Site Unavailable<\/title>/i.test(html))throw Error('公式ページがSite Unavailableを返しました');return {html,url:r.url,releaseDate:releaseDate.extract(strip(html))}}
 // Shogakukan Sunday: the official homepage marks the current weekly cover with this alt text.
+
+// Find only the main issue artwork inside Smart FLASH's publisher detail.
+async function smartFlashCover(source){
+ const page=await get(source.url),main=(page.html.match(/<section\b[^>]*\bid=["']GuidancePurchase["'][^>]*>[\s\S]*?<\/article>/i)||[])[0]||'';
+ const coverTag=(main.match(/<div\b[^>]*class=["'][^"']*\bMagazineImg\b[^"']*["'][^>]*>\s*(<img\b[^>]*>)/i)||[])[1];
+ const attributes=coverTag&&parseAttrs(coverTag),image=safeOfficial(attributes?.['data-src']||attributes?.src,page.url);
+ const issue=strip(main).match(/通巻\s*(\d+)号\s*([\d月日・〜～−–—]+号)/);
+ if(!image||!issue||!/^(?:data\.)?smart-flash\.jp$/i.test(new URL(image).hostname))throw Error('光文社の最新号詳細から表紙か号数を確認できませんでした');
+ return resultFor(source,page,{url:image},'FLASH '+issue[2]+'（通巻'+issue[1]+'号）');
+}
+// Shogakukan's catalogue embeds its official product metadata in data-page.
+function publisherPageData(html){
+ const tag=(html.match(/<div\b[^>]*\bdata-page\s*=\s*"[^"]*"[^>]*>/i)||[])[0];
+ if(!tag)return null;try{return JSON.parse(parseAttrs(tag)['data-page'])}catch{return null}
+}
+function shogakukanProducts(html,now=tokyoToday()){
+ const entries=[],root=publisherPageData(html)?.props;
+ if(!root)return entries;
+ const visit=node=>{
+  if(!node||typeof node!=='object')return;
+  if(typeof node.title==='string'&&/^PARADE\s+20\d{2}(?:年\s*\d{1,2}月|\s*[春夏秋冬])号$/i.test(node.title.normalize('NFKC').trim())&&
+    typeof node.url==='string'&&/^\/books\/\d+$/.test(node.url)){
+   const date=releaseDate.normalize(node.publish_date);
+   if(date&&date<=now)entries.push({title:node.title.normalize('NFKC').trim(),date,url:node.url,image:node.image_url});
+  }
+  for(const child of Object.values(node))if(typeof child==='object')visit(child);
+ };
+ visit(root);
+ return entries.sort((a,b)=>b.date.localeCompare(a.date));
+}
+async function shogakukanParadeCover(source){
+ const index=await get(source.url),latest=shogakukanProducts(index.html)[0];
+ if(!latest)throw Error('小学館の検索結果で発売済みのPARADEを確認できませんでした');
+ const detail=await get(new URL(latest.url,index.url));
+ if(new URL(detail.url).hostname!=='www.shogakukan.co.jp'||new URL(detail.url).pathname!==latest.url) throw Error('小学館の最新号詳細を確認できませんでした');
+ const code=latest.url.split('/').at(-1),cover=safeOfficial(latest.image,detail.url);
+ if(!cover||new URL(cover).hostname!=='www.shogakukan.co.jp'||new URL(cover).pathname!==('/thumbnail/books/'+code))throw Error('最新号の商品画像と書籍番号が一致しません');
+  // Official detail is authoritative for edition/date. Its tiny image is not
+ // acceptable; an exact verified publisher press cover is an alternative for this issue only.
+ const alternatives=source.verifiedIssueCovers?.[latest.url];
+ const backup=alternatives?.date===latest.date?safeOfficial(alternatives.image,index.url):null;
+ return {...resultFor(source,detail,{url:cover},latest.title),releaseDate:latest.date,date:latest.date,imageAlternatives:backup?[backup]:[]};
+}
+
+
+// Akita migrated the old www.akitashoten.co.jp title paths to one official catalogue.
+// Use actual magazine images, not the resized Next.js wrapper or card CSS dimensions.
+async function akitaCover(source,name){
+ const index=await get(source.url),candidates=[];
+ for(const m of index.html.matchAll(/<img\b[^>]*>/gi)){
+  const a=parseAttrs(m[0]);if(norm(a.alt)!==norm(name))continue;
+  const wrapped=safeOfficial(a.src,index.url);if(!wrapped)continue;
+  const u=new URL(wrapped);
+  const original=u.hostname==='catalog.akitashoten.co.jp'&&u.pathname==='/_next/image'?safeOfficial(u.searchParams.get('url'),index.url):wrapped;
+  if(!original||new URL(original).hostname!=='images.microcms-assets.io'||!/^\/assets\/[^/]+\/[^/]+\/magazine_cover_/i.test(new URL(original).pathname))continue;
+  const card=index.html.slice(m.index,index.html.indexOf('</article>',m.index)>m.index?index.html.indexOf('</article>',m.index):m.index+8000);
+  const section=card.slice(0,Math.min(card.length,8000));
+  const exact=section.match(/<h3\b[^>]*>([\s\S]*?)<\/h3>/i);
+  if(norm(strip(exact?.[1]))!==norm(name))continue;
+  const release=releaseDate.normalize((section.match(/<time\b[^>]*\bdatetime=["']([^"']+)/i)||[])[1]||'');
+  const link=[...section.matchAll(/<a\b[^>]*>/gi)].map(x=>safeOfficial(parseAttrs(x[0]).href,index.url)).find(x=>x&&new URL(x).hostname==='magazines.akitashoten.co.jp');
+  if(!release||release>tokyoToday()||!link)continue;
+  candidates.push({release,link,original});
+ }
+ candidates.sort((a,b)=>b.release.localeCompare(a.release));
+ const cover=candidates[0];if(!cover)throw Error('秋田書店の雑誌一覧で発売済みの公式表紙が見つかりませんでした');
+ return {status:'found',image:cover.original,title:name,officialUrl:cover.link,url:cover.link,releaseDate:cover.release,source:source.label,verifiedLatest:true};
+}
+async function shueishaWpbCover(source){
+ const index=await get(source.url),items=[];
+ for(const m of index.html.matchAll(/<a\b[^>]*>[\s\S]*?<\/a>/gi)){
+  const a=parseAttrs(m[0].split('>')[0]+'>'),url=safeOfficial(a.href,index.url);
+  if(!url||new URL(url).hostname!=='wpb.shueisha.co.jp'||!/^\/magazine\/\d{8}-\d+\/$/.test(new URL(url).pathname))continue;
+  const issue=strip(m[0]).normalize('NFKC').match(/(?:最新号[^週]*)?週刊プレイボーイ\s*(No\.?\s*[0-9]+(?:[-‐―－&＋+]\s*[0-9]+)?)\s*(20\d{2}年\s*\d{1,2}月\s*\d{1,2}日)発売/i);
+  if(!issue)continue;
+  const date=releaseDate.normalize(issue[2]);if(date&&date<=tokyoToday())items.push({url,issue:issue[1],date});
+ }
+ items.sort((a,b)=>b.date.localeCompare(a.date));
+ const latest=items[0];if(!latest)throw Error('集英社公式の最新発売号を確認できませんでした');
+ const page=await get(latest.url);
+ const image=imageCandidates(page.html,page.url).find(x=>new URL(x.url).hostname==='wpb.shueisha.co.jp'&&new URL(x.url).pathname.startsWith('/data/sales/images/')&&norm(x.alt).includes(norm('週刊プレイボーイ'+latest.issue)));
+ if(!image)throw Error('集英社公式の号数と一致する表紙画像がありません');
+ return {...resultFor(source,page,image,'週刊プレイボーイ '+latest.issue),releaseDate:latest.date};
+}
+
 async function sundayCover(source){
  const page=await get(source.url);
  for(const m of page.html.matchAll(/<img\b[^>]*>/gi)){
@@ -55,10 +142,11 @@ async function wpbCover(source){
    if(!/^週プレ\s*20\d{2}年.*No[.．]?\d+/i.test(title))continue;
    const image=safeOfficial(attrs['data-src']||attrs['data-original']||attrs.src,url);if(!image)continue;
    const number=Number((title.match(/No[.．]?\s*(\d+)/i)||[])[1]||0);
-   candidates.push({url,image,title,number});
+   const year=Number(title.normalize('NFKC').match(/(20\d{2})年/)?.[1]||0);
+   candidates.push({url,image,title,number,year});
   }
  }
- candidates.sort((a,b)=>b.number-a.number);const latest=candidates[0];
+ candidates.sort((a,b)=>b.year-a.year||b.number-a.number);const latest=candidates[0];
  if(!latest)throw Error('集英社公式グラジャパの最新号表紙が見つかりませんでした');
  return {status:'found',image:latest.image,title:latest.title,url:latest.url,officialUrl:latest.url,date:'',source:source.label,verifiedLatest:true};
 }
@@ -102,8 +190,8 @@ function portraitCover(html,base,options={}){
  return chosen||null;
 }
 function resultFor(source,page,image,title,extra={}){
- const pageDate=strip(page.html).match(/20\d{2}[./年-]\s*0?\d{1,2}(?:[./月-]\s*0?\d{1,2}日?)?/);
- return {status:'found',image:image.url,title:title||'',officialUrl:page.url,url:page.url,releaseDate:page.releaseDate||'',date:extra.date||pageDate?.[0]||'',source:source.label||new URL(page.url).hostname,verifiedLatest:true};
+ const pageDate=releaseDate.normalize(page.releaseDate);
+ return {status:'found',image:image.url,title:title||'',officialUrl:page.url,url:page.url,releaseDate:page.releaseDate||'',date:extra.date||pageDate||'',source:source.label||new URL(page.url).hostname,verifiedLatest:true};
 }
 async function utbCover(source){
  const page=await get(source.url);
@@ -251,9 +339,11 @@ async function publisherSeriesCover(source,name){
 }
 async function kodanshaFridayGoldCover(source){
  const page=await get(source.url),imgs=imageCandidates(page.html,page.url);
- const cover=imgs.find(x=>/FRIDAY\s*GOLD/i.test(x.alt)&&/2026/i.test(x.alt))||portraitCover(page.html,page.url);
+ const cover=imgs.find(x=>/FRIDAY\s*GOLD/i.test(x.alt)&&/20\d{2}/i.test(x.alt))||portraitCover(page.html,page.url);
  if(!cover)throw Error('講談社のFRIDAY GOLD最新号告知に表紙画像がありません');
- return resultFor(source,page,cover,'FRIDAY GOLD 最新号');
+ const headline=strip((page.html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)||[])[1]);
+ const issue=headline.normalize('NFKC').match(/FRIDAY\s*GOLD\s*20\d{2}\s+(?:Spring|Summer|Autumn|Winter)/i)?.[0]||'FRIDAY GOLD（掲載号）';
+ return {...resultFor(source,page,cover,issue),verifiedLatest:false};
 }
 function latestIssueLink(html,base,name){
  const candidates=[];
@@ -425,16 +515,21 @@ async function kadokawaCover(source,name){
  }
  candidates.sort((a,b)=>b.vol-a.vol);
  if(!candidates.length)throw Error('KADOKAWA公式ストアで誌名とvol.が一致する最新号を見つけられませんでした');
- // Upcoming catalog entries can appear before KADOKAWA publishes their cover JPG.
- // Check the actual image response and fall back to the newest available issue.
+
+ // Use the publisher product detail, not the storefront's /img/goods/S/ thumbnail.
  for(const target of candidates.slice(0,5)){
-  try{
-   const r=await fetch(target.image,{headers:{...agent,Accept:'image/*',Referer:index.url},signal:AbortSignal.timeout(10000),redirect:'follow'});
-   const type=r.headers.get('content-type')||'';
-   if(r.ok&&/^image\//i.test(type))return {status:'found',image:target.image,title:target.title,officialUrl:target.url,url:target.url,date:'',source:source.label,verifiedLatest:true};
-  }catch{}
+  const product=target.url.match(/\/shop\/g\/g(\d+)\//)?.[1];
+  if(!product)continue;
+  const page=await get('https://www.kadokawa.co.jp/product/'+product+'/');
+  const title=strip((page.html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)||[])[1]);
+  if(!norm(title).includes(norm(target.title)))throw Error('KADOKAWAの商品ページの号数が一致しません');
+  const date=page.releaseDate||releaseDate.extract(strip((page.html.match(/<[^>]+>発売日<\/[^>]+>[\s\S]{0,120}/)||[])[0]));
+  if(date&&date>tokyoToday())continue;
+  const large=imageCandidates(page.html,page.url).find(x=>new URL(x.url).hostname==='cdn.kdkw.jp'&&new URL(x.url).pathname.endsWith('/'+product+'.webp')&&new URL(x.url).pathname.startsWith('/cover_1000/')&&norm(x.alt).includes(norm(target.title)));
+  if(!large)throw Error('KADOKAWAの最新号詳細に高解像度表紙がありません');
+  return {...resultFor(source,page,large,target.title),releaseDate:date};
  }
- throw Error('KADOKAWA公式ストアの最新号表紙画像を取得できませんでした');
+ throw Error('KADOKAWA公式ストアで発売済みの最新号を判別できませんでした');
 }
 async function brodyCover(source){
  const page=await get(source.url);
@@ -490,6 +585,10 @@ async function lookup(name){
  const source=sources()[name];if(!source?.url)return {status:'missing',error:'この雑誌の公式取得先をまだ登録していません。公式ページのURLをsources.jsonに追加してください。'};
  if(source.disabled)return {status:'missing',officialUrl:source.url,error:source.disabled};
  try{
+  if(source.adapter==='akita-catalogue')return await akitaCover(source,name);
+  if(source.adapter==='shueisha-wpb')return await shueishaWpbCover(source);
+  if(source.adapter==='smart-flash')return await smartFlashCover(source);
+  if(source.adapter==='shogakukan-parade')return await shogakukanParadeCover(source);
   if(source.adapter==='websunday')return await sundayCover(source);
   if(source.adapter==='wpb')return await wpbCover(source);
   if(source.adapter==='utb')return await utbCover(source);
@@ -528,7 +627,9 @@ async function downloadCover(value){
  const chunks=[];let size=0;
  for await(const chunk of r.body){size+=chunk.length;if(size>12*1024*1024)throw Error('画像が12MBを超えています');chunks.push(chunk)}
  if(!size)throw Error('画像が空です');
- return {...value,originalImage:value.image,image:'data:'+type+';base64,'+Buffer.concat(chunks).toString('base64'),checkedAt:new Date().toISOString()};
+ const bytes=Buffer.concat(chunks),quality=coverQuality(bytes,type);
+ if(!quality.ok)throw Error(quality.error);
+ return {...value,originalImage:value.image,image:'data:'+type+';base64,'+bytes.toString('base64'),width:quality.width,height:quality.height,qualityVersion:QUALITY_VERSION,checkedAt:new Date().toISOString()};
 }
 
 async function cover(name,refresh){
@@ -537,8 +638,16 @@ async function cover(name,refresh){
  if(pending.has(name))return pending.get(name);
  const job=(async()=>{
   let value=await lookup(name);
-  if(value.image){try{value=await downloadCover(value)}catch(e){value={status:'missing',officialUrl:value.officialUrl,error:e.message}}}
-  if(!value.image&&hit?.value.image)return {...hit.value,stale:true,error:value.error};
+  if(value.image){
+   const selected=value;
+   const {imageAlternatives=[],...publicValue}=selected;
+   let error='';
+   for(const image of [selected.image,...imageAlternatives]){
+    try{value=await downloadCover({...publicValue,image});error='';break}catch(e){error=e.message}
+   }
+   if(error)value={status:'missing',officialUrl:selected.officialUrl,error,source:selected.source,title:selected.title};
+  }
+  if(!value.image&&hit?.value.image&&hit.value.verifiedLatest===true)return {...hit.value,stale:true,error:value.error};
   cache.set(name,{value,time:Date.now()});return value;
  })().finally(()=>pending.delete(name));pending.set(name,job);return job;
 }
