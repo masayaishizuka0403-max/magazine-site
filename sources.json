@@ -59,6 +59,44 @@
     "label": "B.L.T.web（東京ニュース通信社公式）",
     "adapter": "blt"
   },
+  "Platinum FLASH": {
+    "url": "https://books.kobunsha.com/search/g110608.html",
+    "label": "光文社公式",
+    "adapter": "named-publisher-volumes",
+    "knownVolume": 26,
+    "knownUrl": "https://books.kobunsha.com/book/b10211039.html?sub=2",
+    "knownDate": "2026-11-13",
+    "pathPattern": "^/book/b[0-9]+\\.html$",
+    "imageHost": "hondana-image.s3.amazonaws.com",
+    "imagePath": "^/book/image/"
+  },
+  "BLTISM": {
+    "url": "https://zasshi.tv/?s=BLTISM",
+    "label": "東京ニュース通信社公式",
+    "adapter": "named-publisher-volumes",
+    "knownVolume": 1,
+    "knownUrl": "https://zasshi.tv/products/62470/",
+    "knownDate": "2026-11-05",
+    "pathPattern": "^/products/[0-9]+/$",
+    "imageHost": "zasshi.tv",
+    "imagePath": "/bltism[^/]*cover[^/]*"
+  },
+  "IDOL FILE": {
+    "url": "https://www.shinko-music.co.jp/series/idol-file/",
+    "label": "シンコーミュージック公式",
+    "adapter": "named-publisher-volumes",
+    "knownVolume": 44,
+    "knownUrl": "https://www.shinko-music.co.jp/item/pid0763386/",
+    "knownDate": "2026-11-13",
+    "pathPattern": "^/item/pid[0-9]+/$",
+    "imageHost": "www.shinko-music.co.jp",
+    "imagePath": "^/wp-content/uploads/images/"
+  },
+  "MARQUEE": {
+    "url": "http://marquee-mag.com/",
+    "label": "MARQUEE編集部公式",
+    "adapter": "marquee-home"
+  },
   "B.L.T. graph.": {
     "url": "https://bltweb.jp/tag/blt-graph/",
     "label": "B.L.T.web（東京ニュース通信社公式）",
