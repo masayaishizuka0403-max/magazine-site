@@ -2,7 +2,7 @@
 // Covers are extracted only from configured official magazine/publisher pages.
 const fs=require('node:fs'),path=require('node:path');
 const releaseDate=require('../release-date.js');
-const {coverQuality,QUALITY_VERSION}=require('../cover-quality.js');
+const {coverQuality,MIN_WIDTH,MIN_HEIGHT,QUALITY_VERSION}=require('../cover-quality.js');
 const ROOT=process.cwd(),TTL=60*60*1000;
 const cache=new Map(),pending=new Map();
 const manual=()=>{try{return JSON.parse(fs.readFileSync(path.join(ROOT,'covers.json'),'utf8'))}catch{return {}}};
@@ -641,11 +641,15 @@ async function cover(name,refresh){
   if(value.image){
    const selected=value;
    const {imageAlternatives=[],...publicValue}=selected;
-   let error='';
+   let error='',fallback=null;
    for(const image of [selected.image,...imageAlternatives]){
-    try{value=await downloadCover({...publicValue,image});error='';break}catch(e){error=e.message}
+    try{const candidate=await downloadCover({...publicValue,image});
+     fallback??=candidate;
+     if(candidate.width>=MIN_WIDTH&&candidate.height>=MIN_HEIGHT){fallback=candidate;break}
+    }catch(e){error=e.message}
    }
-   if(error)value={status:'missing',officialUrl:selected.officialUrl,error,source:selected.source,title:selected.title};
+   if(fallback)value=fallback;
+   else if(error)value={status:'missing',officialUrl:selected.officialUrl,error,source:selected.source,title:selected.title};
   }
   if(!value.image&&hit?.value.image&&hit.value.verifiedLatest===true)return {...hit.value,stale:true,error:value.error};
   cache.set(name,{value,time:Date.now()});return value;
