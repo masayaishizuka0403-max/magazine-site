@@ -35,7 +35,7 @@ function extract(html,source,name){
  const date=dates.find(d=>d.slice(0,4)>=String(new Date().getFullYear()-1))||'';
  return {status:'found',image:chosen.url,title,officialUrl:source.url,url:source.url,date,releaseDate:releaseDate.extract(strip(html)),source:source.label||new URL(base).hostname,verifiedLatest:!!source.verifiedLatest};
 }
-async function get(url){const r=await fetch(url,{headers:agent,signal:AbortSignal.timeout(15000),redirect:'follow'});if(!r.ok)throw Error('HTTP '+r.status);const ct=r.headers.get('content-type')||'';if(!/html|xhtml/i.test(ct))throw Error('公式ページがHTMLを返しませんでした');const bytes=Buffer.from(await r.arrayBuffer());const prefix=bytes.subarray(0,4096).toString('latin1');const charset=(ct.match(/charset\s*=\s*["']?([^;"'\s]+)/i)||prefix.match(/<meta\b[^>]*charset\s*=\s*["']?([^\s"'/>]+)/i)||[])[1]||'utf-8';let html;try{html=new TextDecoder(charset).decode(bytes)}catch{html=new TextDecoder('utf-8').decode(bytes)}if(/<title>Site Unavailable<\/title>/i.test(html))throw Error('公式ページがSite Unavailableを返しました');return {html,url:r.url,releaseDate:releaseDate.extract(strip(html))}}
+async function get(url,redirect='follow'){const r=await fetch(url,{headers:agent,signal:AbortSignal.timeout(15000),redirect});if(!r.ok)throw Error('HTTP '+r.status);const ct=r.headers.get('content-type')||'';if(!/html|xhtml/i.test(ct))throw Error('公式ページがHTMLを返しませんでした');const bytes=Buffer.from(await r.arrayBuffer());const prefix=bytes.subarray(0,4096).toString('latin1');const charset=(ct.match(/charset\s*=\s*["']?([^;"'\s]+)/i)||prefix.match(/<meta\b[^>]*charset\s*=\s*["']?([^\s"'/>]+)/i)||[])[1]||'utf-8';let html;try{html=new TextDecoder(charset).decode(bytes)}catch{html=new TextDecoder('utf-8').decode(bytes)}if(/<title>Site Unavailable<\/title>/i.test(html))throw Error('公式ページがSite Unavailableを返しました');return {html,url:r.url,releaseDate:releaseDate.extract(strip(html))}}
 // Shogakukan Sunday: the official homepage marks the current weekly cover with this alt text.
 
 // Find only the main issue artwork inside Smart FLASH's publisher detail.
@@ -580,6 +580,70 @@ async function publisherPressCover(source,name){
  if(!img)throw Error('出版社の最新号告知で表紙画像を見つけられませんでした');
  return resultFor(source,page,img,name+' 最新号');
 }
+function namedPublisherVolume(text,name){
+ const standard=String(text||'').normalize('NFKC').replace(/\s+/g,' ').trim().toLowerCase();
+ const stem=name.toLowerCase(), tail=standard.startsWith(stem)?standard.slice(stem.length):'';
+ const m=tail.match(/^\s*vol\s*\.?\s*(\d+)\s*$/i);
+ return m?Number(m[1]):0;
+}
+function namedPublisherIssues(html,source,name){
+ const origin=new URL(source.url).origin, pattern=new RegExp(source.pathPattern), found=new Map();
+ for(const m of html.matchAll(/<a\b[^>]*>[\s\S]*?<\/a>/gi)){
+  const opening=parseAttrs(m[0].slice(0,m[0].indexOf('>')+1)), url=safeOfficial(opening.href,source.url);
+  if(!url||new URL(url).origin!==origin||!pattern.test(new URL(url).pathname))continue;
+  const volume=namedPublisherVolume(strip(m[0]),name)||namedPublisherVolume(parseAttrs((m[0].match(/<img\b[^>]*>/i)||[])[0]||'').alt,name);
+  if(volume&&!found.has(volume))found.set(volume,url);
+ }
+ return [...found].map(([volume,url])=>({volume,url})).sort((a,b)=>b.volume-a.volume);
+}
+function publisherVolumeDetail(page,source,name,volume){
+ const headline=strip((page.html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)||[])[1]||'');
+ const docTitle=strip((page.html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)||[])[1]||'').split('|')[0].trim();
+ if(namedPublisherVolume(headline,name)!==volume&&namedPublisherVolume(docTitle,name)!==volume)throw Error('通常版の号数を出版社の商品詳細で確認できませんでした');
+ const valid=url=>url&&new URL(url).hostname===source.imageHost&&new RegExp(source.imagePath,'i').test(new URL(url).pathname);
+ const direct=(name==='BLTISM'?null:[...page.html.matchAll(/<meta\b[^>]*>/gi)].map(m=>parseAttrs(m[0])).filter(a=>(a.property||'').toLowerCase()==='og:image').map(a=>safeOfficial(a.content,page.url)).find(valid));
+ const image=direct||imageCandidates(page.html,page.url).find(i=>valid(i.url)&&namedPublisherVolume(i.alt,name)===volume)?.url;
+ if(!image)throw Error('公式商品ページから通常版の表紙画像を確認できませんでした');
+ const dateField=page.html.match(/<(?:th|dt)\b[^>]*>\s*(?:書店)?発売日\s*<\/(?:th|dt)>\s*<(?:td|dd)\b[^>]*>([\s\S]*?)<\/(?:td|dd)>/i)?.[1]||'';
+ const release=releaseDate.extract('発売日 '+strip(dateField))||(volume===source.knownVolume?source.knownDate:'');
+ return {...resultFor(source,page,{url:image},name+' Vol.'+volume),releaseDate:release||''};
+}
+async function namedPublisherVolumeCover(source,name){
+ let candidates=null;
+ try{candidates=namedPublisherIssues((await get(source.url)).html,source,name)}catch{}
+ const versions=[...(candidates||[])];
+ if(!versions.some(x=>x.volume===source.knownVolume))versions.push({volume:source.knownVolume,url:source.knownUrl});
+ versions.sort((a,b)=>b.volume-a.volume);
+ let failedNewer=false,error;
+ for(const target of versions.slice(0,4)){
+  try{
+   const page=await get(target.url);
+   if(new URL(page.url).origin!==new URL(source.url).origin)throw Error('出版社の商品ページではありません');
+   const result=publisherVolumeDetail(page,source,name,target.volume);
+   if(result.releaseDate>tokyoToday())continue;
+   if(name==='BLTISM'&&target.volume===1&&target.url===source.knownUrl){
+    const press=await get('https://bltweb.jp/2026/10/24/bltism_h1release/');
+    const asset='https://prcdn.freetls.fastly.net/release_image/6568/3566/6568-3566-21f53eacd8e640ff6e9c7f4fc88f3c7e-1909x2700.jpg';
+    if(new URL(press.url).hostname!=='bltweb.jp'||!press.html.includes(asset))throw Error('Publisher standard front cover unavailable');
+    result.image=asset;
+   }
+   return {...result,verifiedLatest:!!candidates?.length&&!failedNewer};
+  }catch(e){failedNewer=true;error=e;}
+ }
+ throw error||Error('発売済みの通常版を確認できませんでした');
+}
+function officialMarqueeImage(url){
+ try{const x=new URL(url);return x.origin==='http://marquee-mag.com'&&!x.search&&!x.hash&&/^\/img\/vol_(\d+)\/vol\1a\.jpe?g$/i.test(x.pathname)}catch{return false}
+}
+function marqueeDetail(page,source){
+ const issue=strip(page.html).match(/MARQUEE\s*Vol\s*\.\s*(\d+)\s*(20\d{2}年\d{1,2}月\d{1,2}日)発売/i);
+ const imageAttrs=[...page.html.matchAll(/<img\b[^>]*>/gi)].map(m=>parseAttrs(m[0])).find(a=>a.id==='front_zoom_cover');
+ if(!issue||!imageAttrs)throw Error('MARQUEE公式サイトで現行号と前表紙を確認できませんでした');
+ const url=new URL(imageAttrs['data-zoom-image']||imageAttrs.src,source.url).href;
+ if(!officialMarqueeImage(url)||new URL(url).pathname.match(/^\/img\/vol_(\d+)\//i)[1]!==issue[1])throw Error('MARQUEE公式の前表紙が号数と一致しません');
+ return {...resultFor(source,page,{url},'MARQUEE Vol.'+issue[1]),releaseDate:releaseDate.normalize(issue[2])||'',officialMarquee:true};
+}
+async function marqueeHomeCover(source){return marqueeDetail(await get(source.url,'error'),source)}
 async function lookup(name){
  const custom=manual()[name];if(custom?.image){const image=safeOfficial(custom.image,custom.officialUrl||custom.url||'https://invalid.local');if(image)return {...custom,image,status:'found',source:custom.source||'手動登録',verifiedLatest:!!custom.verifiedLatest}}
  const source=sources()[name];if(!source?.url)return {status:'missing',error:'この雑誌の公式取得先をまだ登録していません。公式ページのURLをsources.jsonに追加してください。'};
@@ -595,6 +659,8 @@ async function lookup(name){
   if(source.adapter==='younganimal')return await youngAnimalCover(source);
   if(source.adapter==='hakusensha-ya')return await hakusenshaYoungAnimalCover(source);
   if(source.adapter==='blt')return await bltCover(source,name);
+  if(source.adapter==='named-publisher-volumes')return await namedPublisherVolumeCover(source,name);
+  if(source.adapter==='marquee-home')return await marqueeHomeCover(source);
   if(source.adapter==='blt-monster')return await bltMonsterCover(source);
   if(source.adapter==='dmagazine')return await dmagazineCover(source);
   if(source.adapter==='fujisan-series')return await fujisanSeriesCover(source);
@@ -620,9 +686,13 @@ async function lookup(name){
 }
 async function downloadCover(value){
  // Fetch the official cover image server-side and return it as data for the browser.
- const r=await fetch(value.image,{headers:{...agent,Accept:'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',Referer:value.officialUrl||value.url||value.image},signal:AbortSignal.timeout(15000)});
+ const r=await fetch(value.image,{headers:{...agent,Accept:'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',Referer:value.officialUrl||value.url||value.image},signal:AbortSignal.timeout(15000),redirect:value.officialMarquee&&officialMarqueeImage(value.image)?'error':'follow'});
  if(!r.ok)throw Error(`画像 HTTP ${r.status} (${r.url})`);
- const type=(r.headers.get('content-type')||'').split(';')[0];
+ let type=(r.headers.get('content-type')||'').split(';')[0];
+ // Only the publisher's identified Platinum FLASH JPEG uses octet-stream.
+ if(/^(?:binary|application)\/octet-stream$/.test(type)&&new URL(value.officialUrl||value.image).origin==='https://books.kobunsha.com'
+  &&new URL(r.url).origin==='https://hondana-image.s3.amazonaws.com'&&/^\/book\/image\/\d+\/[0-9a-f-]+\.jpe?g$/i.test(new URL(r.url).pathname)
+  &&/^Platinum FLASH Vol\.\d+$/i.test(value.title||''))type='image/jpeg';
  if(!/^image\/(jpeg|png|webp|gif|avif)$/.test(type))throw Error(`画像ではない応答: ${type} (HTTP ${r.status}, ${r.url})`);
  const chunks=[];let size=0;
  for await(const chunk of r.body){size+=chunk.length;if(size>12*1024*1024)throw Error('画像が12MBを超えています');chunks.push(chunk)}
