@@ -5,8 +5,9 @@ const vm=require('node:vm');
 const ReleaseDate=require('../release-date');
 const {coverQuality,dimensions}=require('../cover-quality');
 function pngHeader(width,height){const b=Buffer.alloc(33);Buffer.from([137,80,78,71,13,10,26,10]).copy(b);b.write('IHDR',12);b.writeUInt32BE(width,16);b.writeUInt32BE(height,20);return b}
-test('use native cover dimensions; reject malformed, low resolution and landscape images',()=>{
- assert.equal(coverQuality(pngHeader(477,700),'image/png').ok,false);
+test('use native cover dimensions; accept small portraits; reject malformed and landscape images',()=>{
+ assert.equal(coverQuality(pngHeader(477,700),'image/png').ok,true);
+ assert.equal(coverQuality(pngHeader(250,300),'image/png').preferred,false);
  assert.equal(coverQuality(pngHeader(1024,640),'image/png').ok,false);
  assert.equal(coverQuality(Buffer.from([1,2,3]),'image/png').ok,false);
  assert.deepEqual(dimensions(pngHeader(720,1000),'image/png'),{width:720,height:1000});
@@ -91,16 +92,16 @@ test('API deduplicates requests, caches successful images and preserves them on 
   assert.equal(stale.headers['Cache-Control'],'no-store');
 });
 
-test('unverified latest or low-res data cannot replace a verified displayed cover',async()=>{
+test('a small verified current cover can replace an old one, while an unverified cover cannot',async()=>{
  const b=browser();
  b.run("data[0].cover='verified';data[0].verifiedLatest=true;fetch=async()=>({ok:true,json:async()=>({image:'thumbnail',width:250,height:300,qualityVersion:1,verifiedLatest:true})})");
  await b.run('lookup(data[0])');
- assert.equal(b.run('data[0].cover'),'verified');
- assert.equal(b.run('data[0].stale'),true);
+ assert.equal(b.run('data[0].cover'),'thumbnail');
+ assert.equal(b.run('data[0].stale'),false);
  assert.equal(b.run('isNewIssue(data[0])'),false);
  b.run("fetch=async()=>({ok:true,json:async()=>({image:'older-issue',width:900,height:1300,qualityVersion:1,verifiedLatest:false})})");
  await b.run('lookup(data[0])');
- assert.equal(b.run('data[0].cover'),'verified');
+ assert.equal(b.run('data[0].cover'),'thumbnail');
  assert.match(b.run('coverLabel(data[0])'),/前回取得/);
 });
 
