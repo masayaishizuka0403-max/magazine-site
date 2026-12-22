@@ -50,8 +50,7 @@ function dimensions(b, contentType) {
 function coverQuality(b,type) {
   const dim=dimensions(b,type);
   if (!dim) return {ok:false,error:'表紙画像のピクセル寸法を確認できません'};
-  if (dim.width<MIN_WIDTH||dim.height<MIN_HEIGHT) return {...dim,ok:false,error:`高解像度の表紙が未取得（元画像：${dim.width}×${dim.height}px）`};
   if (dim.width/dim.height<0.45||dim.width/dim.height>0.95) return {...dim,ok:false,error:'縦長の表紙画像ではありません'};
-  return {...dim,ok:true};
+  return {...dim,ok:true,preferred:dim.width>=MIN_WIDTH&&dim.height>=MIN_HEIGHT};
 }
 module.exports={dimensions,coverQuality,MIN_WIDTH,MIN_HEIGHT,QUALITY_VERSION};
