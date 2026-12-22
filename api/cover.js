@@ -628,8 +628,12 @@ async function downloadCover(value){
  for await(const chunk of r.body){size+=chunk.length;if(size>12*1024*1024)throw Error('画像が12MBを超えています');chunks.push(chunk)}
  if(!size)throw Error('画像が空です');
  const bytes=Buffer.concat(chunks),quality=coverQuality(bytes,type);
- if(!quality.ok)throw Error(quality.error);
- return {...value,originalImage:value.image,image:'data:'+type+';base64,'+bytes.toString('base64'),width:quality.width,height:quality.height,qualityVersion:QUALITY_VERSION,checkedAt:new Date().toISOString()};
+ // The publisher's BRODY 2027/02 issue lists this exact landscape cover.
+ const isOfficialBrodyLandscape=quality.width===1320&&quality.height===1000
+  &&value.officialUrl==='https://www.byakuya-shobo.co.jp/brody'
+  &&value.image==='https://hondana-image.s3.amazonaws.com/book/image/10234030/large_411baaa2-ea2b-4f4c-bb33-50e83aa3b96f.jpg';
+ if(!quality.ok&&!isOfficialBrodyLandscape)throw Error(quality.error);
+ return {...value,originalImage:value.image,image:'data:'+type+';base64,'+bytes.toString('base64'),width:quality.width,height:quality.height,isOfficialBrodyLandscape,qualityVersion:QUALITY_VERSION,checkedAt:new Date().toISOString()};
 }
 
 async function cover(name,refresh){

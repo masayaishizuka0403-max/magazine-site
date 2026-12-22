@@ -8,7 +8,7 @@ const labels={weekly:'週刊・一般',idol:'アイドル・専門',comic:'漫�
 const grid=document.getElementById('grid'), search=document.getElementById('search'),sort=document.getElementById('sort'),msg=document.getElementById('message'),customTagsEl=document.getElementById('customTags'),tagDialog=document.getElementById('tagDialog');let cat='all',busy=false,refreshing=false,editingTag=null;
 const COVER_TTL=60*60*1000;
 const COVER_QUALITY_VERSION=1;
-function verifiedPixels(x){return x.qualityVersion===COVER_QUALITY_VERSION&&Number.isInteger(x.width)&&Number.isInteger(x.height)&&x.width>0&&x.height>0&&x.width/x.height>=0.45&&x.width/x.height<=0.95}
+function verifiedPixels(x,name){return x.qualityVersion===COVER_QUALITY_VERSION&&Number.isInteger(x.width)&&Number.isInteger(x.height)&&x.width>0&&x.height>0&&((x.width/x.height>=0.45&&x.width/x.height<=0.95)||(name==='BRODY'&&x.isOfficialBrodyLandscape===true&&x.width===1320&&x.height===1000))}
 function coverLabel(x){return x.verifiedLatest===false?'公式の表紙（掲載号は最新か未確認）':'前回取得した号（最新号の表紙未確認）'}
 const cardNodes=new Map();
 const TAG_STORAGE_KEY='cover-grid-custom-tags-v1';
@@ -30,7 +30,7 @@ async function lookup(x){
   const response=await fetch('/api/cover?name='+encodeURIComponent(x.name)+(refreshing?'&refresh=1':''),{signal:AbortSignal.timeout(30000)});
   if(!response.ok)throw Error('HTTP '+response.status);
   const result=await response.json();
-  if(result.image&&verifiedPixels(result)&&((result.verifiedLatest===true&&!result.stale)||!x.cover||x.verifiedLatest===false)){x.cover=result.image;x.width=result.width;x.height=result.height;x.qualityVersion=result.qualityVersion;x.verifiedLatest=result.verifiedLatest===true;x.error=result.error||'';x.date=result.date||'';x.releaseDate=ReleaseDate.normalize(result.releaseDate);x.sourceTitle=result.title||'';x.url=result.url||'';x.officialUrl=result.officialUrl||'';x.source=result.source||'';x.stale=!!result.stale||result.verifiedLatest===false;x.status='found'}
+  if(result.image&&verifiedPixels(result,x.name)&&((result.verifiedLatest===true&&!result.stale)||!x.cover||x.verifiedLatest===false)){x.cover=result.image;x.width=result.width;x.height=result.height;x.qualityVersion=result.qualityVersion;x.isOfficialBrodyLandscape=result.isOfficialBrodyLandscape===true;x.verifiedLatest=result.verifiedLatest===true;x.error=result.error||'';x.date=result.date||'';x.releaseDate=ReleaseDate.normalize(result.releaseDate);x.sourceTitle=result.title||'';x.url=result.url||'';x.officialUrl=result.officialUrl||'';x.source=result.source||'';x.stale=!!result.stale||result.verifiedLatest===false;x.status='found'}
   else{x.status=x.cover?'found':'missing';x.stale=!!x.cover;x.error=result.error||(result.image?'最新号の表紙を確認できません':'');x.officialUrl=result.officialUrl||x.officialUrl||''}
  x.cachedAt=Date.now();persistCover(x);
  }catch(e){x.status=x.cover?'found':'error';x.stale=!!x.cover;x.error=e.message}
@@ -46,7 +46,7 @@ const coverDB=new Promise(resolve=>{
  try{const req=indexedDB.open('cover-grid-covers-v1',1);req.onupgradeneeded=()=>req.result.createObjectStore('covers',{keyPath:'name'});req.onsuccess=()=>{req.result.onversionchange=()=>req.result.close();resolve(req.result)};req.onerror=()=>resolve(null);req.onblocked=()=>resolve(null)}catch{resolve(null)}
 });
 async function persistCover(x){const db=await coverDB;if(!db)return;try{const tx=db.transaction('covers','readwrite');tx.objectStore('covers').put({...x});tx.onerror=()=>{}}catch{}}
-async function restoreCovers(){const db=await coverDB;if(!db)return;await new Promise(resolve=>{try{const req=db.transaction('covers').objectStore('covers').getAll();req.onsuccess=()=>{for(const saved of req.result){const item=data.find(x=>x.name===saved.name);if(item&&saved.cover&&verifiedPixels(saved)&&item.status==='pending')Object.assign(item,saved,{cat:item.cat,i:item.i,stale:!!saved.stale||Date.now()-saved.cachedAt>=COVER_TTL})}scheduleRender();resolve()};req.onerror=resolve}catch{resolve()}})}
+async function restoreCovers(){const db=await coverDB;if(!db)return;await new Promise(resolve=>{try{const req=db.transaction('covers').objectStore('covers').getAll();req.onsuccess=()=>{for(const saved of req.result){const item=data.find(x=>x.name===saved.name);if(item&&saved.cover&&verifiedPixels(saved,item.name)&&item.status==='pending')Object.assign(item,saved,{cat:item.cat,i:item.i,stale:!!saved.stale||Date.now()-saved.cachedAt>=COVER_TTL})}scheduleRender();resolve()};req.onerror=resolve}catch{resolve()}})}
 async function load(force=false){
  if(busy)return;busy=true;refreshing=force;
  const refreshButton=document.getElementById('refresh');refreshButton.disabled=true;
